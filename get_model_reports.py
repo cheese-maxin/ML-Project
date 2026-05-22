@@ -1,4 +1,9 @@
-from keras.models import load_model
+try:
+    import tf_keras as tf_k
+    from tf_keras.models import load_model
+except ImportError:
+    from keras.models import load_model
+
 from sklearn.metrics import classification_report, confusion_matrix
 import pickle
 import numpy as np

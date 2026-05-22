@@ -26,14 +26,14 @@ def build_squares(img):
 	return crop
 
 def get_hand_hist():
-	cam = cv2.VideoCapture(1)
-	if cam.read()[0]==False:
-		cam = cv2.VideoCapture(0)
+	cam = cv2.VideoCapture(0, cv2.CAP_DSHOW)
 	x, y, w, h = 300, 100, 300, 300
 	flagPressedC, flagPressedS = False, False
 	imgCrop = None
 	while True:
 		img = cam.read()[1]
+		if img is None:
+			continue
 		img = cv2.flip(img, 1)
 		img = cv2.resize(img, (640, 480))
 		hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)

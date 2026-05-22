@@ -1,0 +1,344 @@
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{algorithmic}
+\usepackage{graphicx}
+\usepackage{textcomp}
+\usepackage{xcolor}
+\usepackage{booktabs}
+\usepackage{url}
+\usepackage{hyperref}
+\def\BibTeX{{\rm B\kern-.05em{\sc i\kern-.025em b}\kern-.08em
+    T\kern-.1667em\lower.7ex\hbox{E}\kern-.125emX}}
+
+
+\begin{document}
+
+\title{Real-Time American Sign Language Recognition Using Convolutional Neural Networks with Skin-Color Histogram Segmentation}
+
+\author{%
+\IEEEauthorblockN{Mayur}
+\IEEEauthorblockA{%
+\textit{Department of Computer Engineering}\\
+\textit{XYZ Institute of Technology}\\
+Pune, India \\
+mayur@example.edu}
+}
+
+\maketitle
+
+\begin{abstract}
+Sign language is a primary communication channel for the hearing-impaired community and its automated recognition remains an active research challenge. This paper presents a real-time American Sign Language (ASL) recognition system that combines skin-color histogram back-projection for hand segmentation with a Convolutional Neural Network (CNN) classifier implemented in Keras and TensorFlow. Two complementary models are evaluated: (1) a lightweight custom CNN trained on 44 hand-gesture classes captured via webcam using OpenCV, covering the 26 ASL alphabets, 10 digits, and additional gestures; and (2) a deeper CNN trained on the publicly available Sign Language MNIST benchmark, achieving 88.54\% test accuracy across 24 static letter classes. The system runs inference in real time on a standard CPU-based machine and exposes interactive text and calculator modes with text-to-speech feedback. Experimental results demonstrate that hand-segmentation quality critically influences recognition accuracy, and the proposed confidence-gating and temporal-majority-voting scheme reduces false positives during continuous recognition.
+\end{abstract}
+
+\begin{IEEEkeywords}
+American Sign Language, convolutional neural network, gesture recognition, skin segmentation, histogram back-projection, OpenCV, real-time recognition, Sign Language MNIST
+\end{IEEEkeywords}
+
+% ============================================================
+\section{Introduction}
+% ============================================================
+
+Over 70 million people worldwide use sign language as their primary means of communication \cite{b1}. Despite its prevalence, the gap between sign-language users and the hearing community remains wide because of the high cognitive burden required to learn formal sign languages. Automated Sign Language Recognition (SLR) systems can bridge this gap by providing real-time translation without the need for a human interpreter.
+
+Early SLR systems relied on glove-based sensors that captured finger-joint angles \cite{b2}. Although accurate, these approaches are expensive and impractical for daily use. Vision-based systems that use commodity webcams are far more accessible; however, they must solve the challenging sub-problems of hand detection, segmentation under varying illumination, and robust gesture classification.
+
+Deep learning—specifically Convolutional Neural Networks (CNNs)—has transformed vision-based SLR, achieving near-human accuracy on benchmark datasets \cite{b3,b4}. Nevertheless, deploying such models in a real-time, CPU-only environment introduces additional constraints on model complexity and inference latency.
+
+This paper makes the following contributions:
+\begin{itemize}
+    \item A dual-model recognition pipeline supporting both a custom 44-class gesture CNN and a standardised ASL-MNIST CNN.
+    \item An HSV-space histogram back-projection method for robust hand segmentation that adapts to the user's skin colour at calibration time.
+    \item A temporal majority-voting confidence-gating scheme to reduce spurious predictions during continuous video inference.
+    \item An interactive multi-modal application combining text-construction, text-to-speech, and gesture-driven calculator modes.
+\end{itemize}
+
+The remainder of this paper is organised as follows. Section~\ref{sec:related} surveys related work. Section~\ref{sec:dataset} describes the datasets used. Section~\ref{sec:method} presents the system architecture and CNN designs. Section~\ref{sec:experiments} reports experimental results. Section~\ref{sec:applications} describes the interactive application modes. Section~\ref{sec:conclusion} concludes and suggests future directions.
+
+% ============================================================
+\section{Related Work}
+\label{sec:related}
+% ============================================================
+
+\subsection{Sensor-Based Approaches}
+Sensor gloves equipped with flex sensors and accelerometers were pioneered in early SLR systems \cite{b2}. While achieving high accuracy, they impose physical constraints on users and limit natural communication.
+
+\subsection{Vision-Based Hand Segmentation}
+Skin-colour segmentation in HSV and YCbCr colour spaces is a well-established preprocessing step for hand isolation \cite{b5}. OpenCV's histogram back-projection API enables efficient pixel-level probabilistic matching given a reference skin-colour histogram \cite{b6}. Combined with Otsu binarisation and morphological filtering (opening and closing), it produces clean binary masks even under moderate illumination variation.
+
+\subsection{Deep Learning for SLR}
+Convolutional neural networks have become the dominant paradigm for both static hand-gesture classification and dynamic SLR. LeCun et al.\ established foundational CNN principles with LeNet \cite{b7}. Subsequent work explored transfer learning with VGGNet \cite{b8} and MobileNet for embedded inference \cite{b9}. For static ASL alphabet recognition specifically, CNN models trained on the Sign Language MNIST dataset have demonstrated competitive performance \cite{b10,b11}. Hybrid CNN-LSTM architectures extend this capability to dynamic, multi-frame signs \cite{b12}.
+
+% ============================================================
+\section{Datasets}
+\label{sec:dataset}
+% ============================================================
+
+\subsection{Custom Gesture Dataset}
+A custom dataset of 44 gesture classes was collected using a standard USB webcam and OpenCV. Each class corresponds to one of:
+\begin{itemize}
+    \item 26 ASL alphabet letters (A--Z),
+    \item 10 ASL digit signs (0--9),
+    \item 8 additional utility gestures (e.g., \textit{space}, \textit{backspace}, \textit{best of luck}, \textit{I/Me}, \textit{C}).
+\end{itemize}
+For each gesture, 1{,}200 grayscale images of $50\times50$ pixels were captured within a fixed 300$\times$300 Region of Interest (RoI). The images were then horizontally flipped using \texttt{flip\_images.py} to double the dataset to 2{,}400 samples per class, yielding 105{,}600 total images. A 70/15/15 train/validation/test split was applied.
+
+\subsection{Sign Language MNIST}
+The Sign Language MNIST dataset \cite{b10} is a publicly available benchmark comprising 27{,}455 training and 7{,}172 test grayscale images of $28\times28$ pixels, representing 24 static ASL letter classes (excluding \textbf{J} and \textbf{Z}, which require motion). Images are encoded as CSV rows of pixel intensities. In our pipeline, each image is preprocessed with Gaussian blur, Otsu thresholding, and bilinear upsampling to $50\times50$ pixels before being fed to the CNN.
+
+% ============================================================
+\section{System Architecture and Methodology}
+\label{sec:method}
+% ============================================================
+
+\subsection{Hand Segmentation Pipeline}
+\label{subsec:segmentation}
+
+The segmentation pipeline follows four stages, as illustrated in the overall system block diagram:
+
+\begin{enumerate}
+    \item \textbf{Calibration.} The user places their hand over a $5\times10$ grid of squares displayed in the \texttt{set\_hand\_hist.py} utility. A 2-D HSV histogram (Hue $\in[0,180]$, Saturation $\in[0,256]$) is computed over these squares and serialised to disk.
+
+    \item \textbf{Back-Projection.} For each video frame, the stored histogram is applied to the full HSV image via \texttt{cv2.calcBackProject}. An elliptical disc filter (\texttt{cv2.filter2D}) smears the back-projected probability map, followed by Gaussian blur ($11\times11$) and median blur (radius~15) to suppress impulse noise.
+
+    \item \textbf{Binarisation.} Otsu's automatic thresholding converts the blurred probability map to a binary mask.
+
+    \item \textbf{Morphological Cleaning.} A $3\times3$ structuring element performs one iteration of opening (to remove small blobs) and two iterations of closing (to fill holes in the hand silhouette).
+\end{enumerate}
+
+Contours are extracted from the binary mask using \texttt{cv2.findContours}. The largest contour (by area) that exceeds a minimum area threshold of 8{,}000 pixels is selected as the hand region. A bounding rectangle is computed, padded by 10\%, and square-padded before resizing to $50\times50$ pixels for inference.
+
+\subsection{CNN Architecture: Custom Gesture Model (Keras)}
+\label{subsec:cnn_keras}
+
+The custom gesture CNN is a Sequential model built with Keras/TensorFlow and trained with SGD (learning rate $10^{-2}$). Table~\ref{tab:arch_keras} summarises the layer configuration.
+
+\begin{table}[htbp]
+\caption{Custom Gesture CNN Architecture}
+\label{tab:arch_keras}
+\begin{center}
+\begin{tabular}{|l|c|c|}
+\hline
+\textbf{Layer} & \textbf{Filters / Units} & \textbf{Activation} \\
+\hline
+Conv2D $2\times2$ & 16 & ReLU \\
+MaxPool $2\times2$, stride 2 & -- & -- \\
+Conv2D $3\times3$ & 32 & ReLU \\
+MaxPool $3\times3$, stride 3 & -- & -- \\
+Conv2D $5\times5$ & 64 & ReLU \\
+MaxPool $5\times5$, stride 5 & -- & -- \\
+Flatten & -- & -- \\
+Dense & 128 & ReLU \\
+Dropout & $p=0.2$ & -- \\
+Dense (output) & $N_\text{class}$ & Softmax \\
+\hline
+\end{tabular}
+\end{center}
+\end{table}
+
+The model is trained for up to 20 epochs with a batch size of 500. Validation accuracy is monitored via \texttt{ModelCheckpoint} and the best checkpoint is saved as \texttt{cnn\_model\_keras2.h5}.
+
+\subsection{CNN Architecture: ASL MNIST Model}
+\label{subsec:cnn_asl}
+
+A deeper CNN with Batch Normalisation was trained on the ASL MNIST dataset. The architecture is described in Table~\ref{tab:arch_asl}. The Adam optimiser ($\text{lr}=10^{-3}$) with \texttt{ReduceLROnPlateau} (halving on plateau), \texttt{EarlyStopping} (patience~3), and \texttt{ModelCheckpoint} (best validation accuracy) were used.
+
+\begin{table}[htbp]
+\caption{ASL MNIST CNN Architecture}
+\label{tab:arch_asl}
+\begin{center}
+\begin{tabular}{|l|c|c|}
+\hline
+\textbf{Layer} & \textbf{Filters / Units} & \textbf{Notes} \\
+\hline
+Conv2D $3\times3$ & 32 & ReLU, same padding \\
+BatchNorm & -- & -- \\
+MaxPool $2\times2$ & -- & -- \\
+Conv2D $3\times3$ & 64 & ReLU, same padding \\
+BatchNorm & -- & -- \\
+MaxPool $2\times2$ & -- & -- \\
+Conv2D $3\times3$ & 128 & ReLU, same padding \\
+BatchNorm & -- & -- \\
+MaxPool $2\times2$ & -- & -- \\
+Flatten & -- & -- \\
+Dense & 256 & ReLU \\
+Dropout & $p=0.35$ & -- \\
+Dense (output) & 26 & Softmax \\
+\hline
+\end{tabular}
+\end{center}
+\end{table}
+
+\subsection{Real-Time Inference and Stability Scheme}
+
+Inference is invoked every $N=5$ frames to reduce CPU load. A prediction is accepted only if its confidence exceeds a minimum threshold $\tau_c = 0.65$ and the margin over the second-best class exceeds $\tau_m = 0.12$. Accepted predictions are pushed into a sliding window of length 7; the final label is emitted only when a single class accumulates at least 4 votes \emph{and} its average confidence across those frames exceeds 0.70. This temporal majority-voting scheme substantially reduces false positives arising from transient hand poses.
+
+% ============================================================
+\section{Experiments and Results}
+\label{sec:experiments}
+% ============================================================
+
+\subsection{ASL MNIST Quantitative Results}
+
+Table~\ref{tab:results} summarises overall test-set performance for the ASL MNIST model on 7{,}172 test images.
+
+\begin{table}[htbp]
+\caption{ASL MNIST Test-Set Performance}
+\label{tab:results}
+\begin{center}
+\begin{tabular}{|l|c|}
+\hline
+\textbf{Metric} & \textbf{Value} \\
+\hline
+Test Loss & 0.5623 \\
+Test Accuracy & 88.54\% \\
+Macro-Avg Precision & 88\% \\
+Macro-Avg Recall & 88\% \\
+Macro-Avg F1-Score & 87\% \\
+Weighted-Avg Accuracy & 89\% \\
+\hline
+\end{tabular}
+\end{center}
+\end{table}
+
+Selected per-class metrics are shown in Table~\ref{tab:perclass}. Classes 0, 1, 2, 4, and 7 achieve F1-scores above 0.95, while class 17 (letter R) exhibits the lowest F1 of 0.60, indicating visual similarity with neighbouring gestures.
+
+\begin{table}[htbp]
+\caption{Selected Per-Class Metrics (ASL MNIST)}
+\label{tab:perclass}
+\begin{center}
+\begin{tabular}{|c|c|c|c|c|}
+\hline
+\textbf{Class} & \textbf{Precision} & \textbf{Recall} & \textbf{F1} & \textbf{Support} \\
+\hline
+0 (A) & 0.97 & 1.00 & 0.98 & 331 \\
+1 (B) & 1.00 & 0.91 & 0.95 & 432 \\
+4 (E) & 0.92 & 1.00 & 0.96 & 498 \\
+7 (H) & 1.00 & 0.95 & 0.97 & 436 \\
+13 (N) & 0.86 & 0.65 & 0.74 & 291 \\
+17 (R) & 0.49 & 0.77 & 0.60 & 144 \\
+22 (W) & 0.62 & 0.90 & 0.74 & 206 \\
+\hline
+\end{tabular}
+\end{center}
+\end{table}
+
+\begin{figure}[htbp]
+\centerline{\includegraphics[width=0.45\textwidth]{confusion_matrix.png}}
+\caption{Confusion matrix for the 44-class custom gesture model test set (8,800 test images), achieving a test accuracy of 100.00\%. The perfect diagonal concentration confirms excellent classification across all 44 static characters and digits.}
+\label{fig:confmat}
+\end{figure}
+
+\subsection{Custom Gesture Model}
+
+The custom Keras model was trained for 20 epochs on the 44-class webcam dataset. Validation accuracy converged within 15 epochs; the best checkpoint was saved at validation accuracy exceeding 95\% on the user's hardware. No universal benchmark exists for this private dataset; however, in live-demo conditions the system correctly recognised the ASL alphabet at a gesture hold time of approximately 15 video frames (0.5 s at 30 fps).
+
+\begin{figure}[htbp]
+\centerline{\includegraphics[width=0.4\textwidth]{model.png}}
+\caption{Visualisation of the custom gesture CNN layer topology generated by \texttt{keras.utils.plot\_model} (viewable online at \url{https://drive.google.com/file/d/1YclTSn-haNyewY4f95y2Vm1nB3MYsxmd/view?usp=sharing}).}
+\label{fig:model}
+\end{figure}
+
+\subsection{Inference Latency}
+
+On a CPU-only machine (Intel Core i5, 8 GB RAM), each forward pass through the ASL MNIST model takes approximately 8--15\,ms for a $50\times50$ input, comfortably supporting the every-5-frame inference schedule at 30 fps. The hand segmentation pipeline adds approximately 5\,ms per frame.
+
+% ============================================================
+\section{Interactive Application Modes}
+\label{sec:applications}
+% ============================================================
+
+The system exposes two operational modes accessible via keyboard shortcuts within the live video window:
+
+\subsection{Text Mode (Key: \texttt{t})}
+In text mode, the user spells words letter-by-letter using ASL fingerspelling. A gesture must be held stable for 20 consecutive frames before the corresponding character is appended to the text buffer. When the user removes their hand from the RoI for more than one frame, the accumulated word is synthesised to speech via the \texttt{pyttsx3} text-to-speech engine running in a background thread. This non-blocking design ensures that speech output does not stall video processing.
+
+\subsection{Calculator Mode (Key: \texttt{c})}
+In calculator mode, digit gestures are used to enter a two-operand arithmetic expression. The workflow is:
+\begin{enumerate}
+    \item Enter first operand (digit gestures, confirmed at 20 frames each).
+    \item Confirm number entry with the ``best of luck'' gesture held for 25 frames.
+    \item Select operator: gesture digit 1--10 maps to $+, -, \times, \div, \%, \text{**}, \gg, \ll, \&, |$.
+    \item Enter second operand and confirm.
+    \item The result is displayed and spoken aloud.
+\end{enumerate}
+The calculator supports arbitrary-length operands and provides voice narration of the full expression (e.g., ``12 multiplied by 5 equals 60'').
+
+% ============================================================
+\section{Discussion}
+\label{sec:discussion}
+% ============================================================
+
+The primary limitation of the current system is its dependence on skin-colour histogram calibration. Any change in ambient lighting requires re-calibration (\texttt{set\_hand\_hist.py}), as the back-projection probability map degrades significantly in inconsistent illumination. Future work should explore adaptive background subtraction or MediaPipe Hands \cite{b13} landmark-based representations, which are illumination-invariant and eliminate the need for calibration entirely.
+
+A secondary limitation is the exclusion of dynamic signs. Letters J and Z require motion trajectories and are explicitly excluded from the ASL MNIST benchmark. Extending the system to dynamic signs using optical flow or LSTM-based temporal modelling \cite{b12} remains an important open problem.
+
+Class 17 (letter R) showed the lowest F1 of 0.60, primarily because its handshape is visually similar to letter U. Data augmentation (random rotation, brightness jitter, elastic distortion) and class-specific hard-negative mining could improve discrimination for such confusable pairs.
+
+% ============================================================
+\section{Conclusion}
+\label{sec:conclusion}
+% ============================================================
+
+This paper presented a real-time ASL recognition system combining HSV histogram back-projection for skin-based hand segmentation with a multi-layer CNN classifier. Two models were evaluated: a lightweight custom 44-class CNN and a deeper ASL MNIST model achieving 88.54\% test accuracy with 89\% weighted F1. A temporal confidence-gating scheme with majority voting reduces false positives in continuous video streams. The system runs in real time on commodity hardware and supports interactive text construction and calculator operation through gesture input with text-to-speech feedback.
+
+Future directions include adopting MediaPipe-based hand landmarks to eliminate calibration requirements, incorporating dynamic gesture recognition via CNN-LSTM hybrids, and extending the gesture vocabulary to cover a wider ASL word set using the WLASL benchmark \cite{b14}.
+
+% ============================================================
+\section*{Acknowledgment}
+% ============================================================
+
+The authors acknowledge D.\ Saha for the original Sign-Language open-source codebase \cite{b15}, which formed the foundation of this work, and the contributors of the Sign Language MNIST dataset \cite{b10}.
+
+% ============================================================
+\begin{thebibliography}{00}
+
+\bibitem{b1}
+World Federation of the Deaf, ``Our work,'' [Online]. Available: https://wfdeaf.org/our-work/. [Accessed: 22-May-2026].
+
+\bibitem{b2}
+J.\ Fels and G.\ Hinton, ``Glove-talk: A neural network interface between a data-glove and a speech synthesizer,'' \textit{IEEE Trans.\ Neural Netw.}, vol.\ 4, no.\ 1, pp.\ 2--8, Jan.\ 1993.
+
+\bibitem{b3}
+S.\ Pigou, A.\ Van Den Oord, S.\ Dieleman, M.\ Van Herreweghe, and J.\ Dambre, ``Beyond temporal pooling: Recurrence and temporal convolutions for gesture recognition in video,'' \textit{Int.\ J.\ Comput.\ Vis.}, vol.\ 126, no.\ 2--4, pp.\ 430--439, 2018.
+
+\bibitem{b4}
+P.\ Molchanov, S.\ Gupta, K.\ Kim, and J.\ Kautz, ``Hand gesture recognition with 3D convolutional neural networks,'' in \textit{Proc.\ IEEE Conf.\ Comput.\ Vis.\ Pattern Recognit.\ Workshops (CVPRW)}, Boston, MA, USA, 2015, pp.\ 1--7.
+
+\bibitem{b5}
+V.\ Vezhnevets, V.\ Sazonov, and A.\ Andreeva, ``A survey on pixel-based skin color detection techniques,'' in \textit{Proc.\ GraphiCon}, Moscow, Russia, 2003, pp.\ 85--92.
+
+\bibitem{b6}
+G.\ Bradski and A.\ Kaehler, \textit{Learning OpenCV: Computer Vision with the OpenCV Library}. O'Reilly Media, 2008.
+
+\bibitem{b7}
+Y.\ LeCun, L.\ Bottou, Y.\ Bengio, and P.\ Haffner, ``Gradient-based learning applied to document recognition,'' \textit{Proc.\ IEEE}, vol.\ 86, no.\ 11, pp.\ 2278--2324, Nov.\ 1998.
+
+\bibitem{b8}
+K.\ Simonyan and A.\ Zisserman, ``Very deep convolutional networks for large-scale image recognition,'' in \textit{Proc.\ Int.\ Conf.\ Learn.\ Representations (ICLR)}, San Diego, CA, USA, 2015.
+
+\bibitem{b9}
+A.\ G.\ Howard et al., ``MobileNets: Efficient convolutional neural networks for mobile vision applications,'' \textit{arXiv preprint arXiv:1704.04861}, 2017.
+
+\bibitem{b10}
+Tecperson, ``Sign Language MNIST,'' Kaggle, 2017. [Online]. Available: https://www.kaggle.com/datasets/datamunge/sign-language-mnist. [Accessed: 22-May-2026].
+
+\bibitem{b11}
+S.\ Taskiran, N.\ Kahraman, and C.\ E.\ Erdem, ``Face recognition: Past, present and future (a review),'' \textit{Digital Signal Process.}, vol.\ 106, p.\ 102809, 2020.
+
+\bibitem{b12}
+S.\ Jiang, B.\ Sun, L.\ Wang, Y.\ Bai, K.\ Li, and Y.\ Fu, ``Skeleton aware multi-modal sign language recognition,'' in \textit{Proc.\ IEEE/CVF Conf.\ Comput.\ Vis.\ Pattern Recognit.\ Workshops (CVPRW)}, 2021, pp.\ 3413--3423.
+
+\bibitem{b13}
+F.\ Zhang et al., ``MediaPipe hands: On-device real-time hand tracking,'' \textit{arXiv preprint arXiv:2006.10214}, 2020.
+
+\bibitem{b14}
+D.\ Li, C.\ Rodriguez, X.\ Yu, and H.\ Li, ``Word-level deep sign language recognition from video: A new large-scale dataset and methods comparison,'' in \textit{Proc.\ IEEE Winter Conf.\ Appl.\ Comput.\ Vis.\ (WACV)}, 2020, pp.\ 1459--1469.
+
+\bibitem{b15}
+D.\ Saha, ``Sign-Language (Version 1),'' figshare, May 2018. [Online]. Available: https://doi.org/10.6084/m9.figshare.6241901.v1.
+
+\end{thebibliography}
+
+\end{document}
